@@ -44,6 +44,7 @@ Workflow: browser_open a URL (returns a settled snapshot with @refs), then brows
 To read a page, browser_read is far smaller than a snapshot. browser_search searches the web. browser_tables reads data tables.
 Logins: never ask the user for a password in chat; use browser_fill_secret with a secret the user stored, or browser_handoff so the user signs in, then browser_takeover when they say they are done.
 Each tool takes an optional task name (default "main"); each task is its own task space. Call browser_finish when a task is done. Spaces close when this session ends.
+To let time pass (a video playing, a page that updates later), call browser_wait_for with seconds; never wait for a selector that will not appear, and never sleep inside browser_evaluate, which must finish within 15 seconds. Tool calls run one at a time, so a call sent during a wait runs after it.
 Errors carry an error_code and a hint: follow the hint. Never try to bypass a bot check.`;
 
 const TASK = {
@@ -69,6 +70,15 @@ const TIMEOUT = {
   maximum: 600_000,
   description: "Maximum wait in milliseconds.",
 };
+
+/**
+ * browser_wait_for's url: a glob (it has * ? or {) matches the whole URL, as in the SDK; plain text
+ * only has to appear in it, so "youtube.com" matches https://www.youtube.com/.
+ */
+export function urlMatcher(text) {
+  if (/[*?{]/.test(text)) return text;
+  return (url) => url.href.includes(text);
+}
 
 function tool(name, description, properties, required = []) {
   return {
@@ -220,7 +230,7 @@ export const TOOL_DEFINITIONS = [
   ),
   tool(
     "browser_evaluate",
-    "Evaluate a JavaScript expression in the page and return its JSON result. A top-level return is allowed.",
+    "Evaluate a JavaScript expression in the page and return its JSON result. A top-level return is allowed. It must finish within 15 seconds: do not sleep or wait inside it; use browser_wait_for with seconds, then evaluate again.",
     {
       expression: { type: "string", minLength: 1 },
       task: TASK,
@@ -230,8 +240,15 @@ export const TOOL_DEFINITIONS = [
   ),
   tool(
     "browser_wait_for",
-    "Wait for a selector or locator, for the URL to match, or (with neither) for the page to settle.",
+    "Wait a number of seconds, for a selector or locator, for the URL to match, or (with none of these) for the page to settle. Use seconds to let time pass, such as a video playing; it is not an error when the time runs out.",
     {
+      seconds: {
+        type: "number",
+        minimum: 0.1,
+        maximum: 600,
+        description:
+          "Just wait this long (up to 600 seconds), then report the page's URL. Not with selector or url.",
+      },
       selector: TARGET,
       state: {
         type: "string",
@@ -241,7 +258,8 @@ export const TOOL_DEFINITIONS = [
       url: {
         type: "string",
         minLength: 1,
-        description: "URL glob or substring to wait for.",
+        description:
+          "Text the URL must contain (youtube.com/watch), or a glob with * for the whole URL (https://*.example.com/**).",
       },
       task: TASK,
       page: PAGE,
@@ -478,7 +496,7 @@ export class McpServer {
     let timer;
     const timeoutMs = Math.max(
       this.toolTimeoutMs,
-      (args.timeout ?? 0) + 15_000,
+      (args.timeout ?? 0) + (args.seconds ?? 0) * 1000 + 15_000,
     );
     const timeout = new Promise((_, reject) => {
       timer = setTimeout(
@@ -773,8 +791,16 @@ export class McpServer {
         const task = await this.task(sdk, args);
         const page = task.page(args.page ?? "p1");
         const timeout = args.timeout ?? 10_000;
-        if (args.selector && args.url) {
-          throw invalidArgument("pass selector or url, not both");
+        if ([args.seconds, args.selector, args.url].filter((v) => v != null).length > 1) {
+          throw invalidArgument("pass one of seconds, selector or url");
+        }
+        if (args.seconds != null) {
+          await new Promise((resolve) => setTimeout(resolve, args.seconds * 1000));
+          return {
+            content: [
+              textContent(`waited ${args.seconds}s; url: ${await page.url()}`),
+            ],
+          };
         }
         if (args.selector) {
           await page.waitForSelector(args.selector, {
@@ -788,7 +814,7 @@ export class McpServer {
           };
         }
         if (args.url) {
-          await page.waitForURL(args.url, { timeout });
+          await page.waitForURL(urlMatcher(args.url), { timeout });
           return { content: [textContent(`url: ${await page.url()}`)] };
         }
         const settled = await page.waitForSettled({ timeout });

@@ -648,3 +648,26 @@ test("validate covers types, enums, bounds, required, extras and anyOf", () => {
     "arguments must be object, not array",
   ]);
 });
+
+test("browser_wait_for waits a number of seconds without an error", async () => {
+  const { server } = makeServer();
+  const started = Date.now();
+  const waited = await call(server, "browser_wait_for", { seconds: 0.2 });
+  assert.notEqual(waited.result.isError, true);
+  assert.match(waited.result.content[0].text, /^waited 0\.2s; url: https:\/\/a\.test\//);
+  assert.ok(Date.now() - started >= 190);
+  const both = await call(server, "browser_wait_for", {
+    seconds: 1,
+    selector: "@1",
+  });
+  assert.equal(both.result.isError, true);
+  assert.match(both.result.content[0].text, /one of seconds, selector or url/);
+});
+
+test("browser_wait_for url: plain text only has to appear in the URL", async () => {
+  const { urlMatcher } = await import("./mcp-server.mjs");
+  const plain = urlMatcher("youtube.com");
+  assert.equal(plain(new URL("https://www.youtube.com/")), true);
+  assert.equal(plain(new URL("https://example.com/")), false);
+  assert.equal(urlMatcher("https://*.youtube.com/**"), "https://*.youtube.com/**");
+});
