@@ -36,6 +36,10 @@ function fakeBrowser() {
     evaluate: async (expression) =>
       expression === "BOT"
         ? null
+        : /^(return|const x = await)/.test(expression)
+          ? Promise.reject(new Error("JavaScript evaluation failed at line 0, column 0: SyntaxError: Illegal return statement"))
+          : expression.startsWith("(async () => {\n")
+            ? { wrapped: expression }
         : expression.includes("throw")
           ? Promise.reject(new Error("boom"))
           : { value: 42 },
@@ -670,4 +674,15 @@ test("browser_wait_for url: plain text only has to appear in the URL", async () 
   assert.equal(plain(new URL("https://www.youtube.com/")), true);
   assert.equal(plain(new URL("https://example.com/")), false);
   assert.equal(urlMatcher("https://*.youtube.com/**"), "https://*.youtube.com/**");
+});
+
+test("browser_evaluate runs statements with a top-level return or await", async () => {
+  const { server } = makeServer();
+  const evaluated = await call(server, "browser_evaluate", { expression: "return 1" });
+  assert.notEqual(evaluated.result.isError, true);
+  assert.deepEqual(JSON.parse(evaluated.result.content[0].text), {
+    wrapped: "(async () => {\nreturn 1\n})()",
+  });
+  const failed = await call(server, "browser_evaluate", { expression: "throw 1" });
+  assert.equal(failed.result.isError, true);
 });

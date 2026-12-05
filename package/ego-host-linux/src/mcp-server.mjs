@@ -80,6 +80,19 @@ export function urlMatcher(text) {
   return (url) => url.href.includes(text);
 }
 
+// page.evaluate takes an expression. Agents often send statements with a
+// top-level return or await; the page rejects those before running anything,
+// so run them again inside an async function.
+const STATEMENT_SYNTAX = /Illegal return statement|await is only valid/;
+async function evaluateStatements(page, expression) {
+  try {
+    return await page.evaluate(expression);
+  } catch (error) {
+    if (!STATEMENT_SYNTAX.test(String(error?.message ?? ""))) throw error;
+    return page.evaluate(`(async () => {\n${expression}\n})()`);
+  }
+}
+
 function tool(name, description, properties, required = []) {
   return {
     name,
@@ -780,7 +793,7 @@ export class McpServer {
       case "browser_evaluate": {
         const task = await this.task(sdk, args);
         const page = task.page(args.page ?? "p1");
-        const value = await page.evaluate(args.expression);
+        const value = await evaluateStatements(page, args.expression);
         return {
           content: [
             textContent(value === undefined ? "undefined" : jsonText(value)),

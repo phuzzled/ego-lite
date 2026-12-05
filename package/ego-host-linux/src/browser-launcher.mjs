@@ -113,6 +113,10 @@ export function browserArgs(env = process.env) {
     "--no-default-browser-check",
     "--window-size=1440,900",
     "--disable-features=Translate",
+    // Chrome sets navigator.webdriver = true for any DevTools-pipe launch.
+    // Sites' bot checks read it: YouTube's player let videos start, then
+    // rejected the stream after about a minute (ump.spsrejectfailure).
+    "--disable-blink-features=AutomationControlled",
   ];
   // Without a desktop keyring, Chromium blocks the first cookie access for
   // about 25 seconds waiting on D-Bus. Servers use the basic store instead.
